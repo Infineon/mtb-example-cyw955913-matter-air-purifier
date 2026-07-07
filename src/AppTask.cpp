@@ -54,6 +54,10 @@
 #include <DeviceAttestationCredsExampleTrustM.h>
 #endif
 
+#if ENABLE_UI
+#include "lvgl_support.h"
+#endif
+
 /* OTA related includes */
 #if CHIP_DEVICE_CONFIG_ENABLE_OTA_REQUESTOR
 #if CYW955913EVK_01
@@ -96,7 +100,9 @@ cy_timer_t sFunctionTimer; // app sw timer.
 
 cy_thread_t sAppTaskHandle;
 cy_queue_t sAppEventQueue;
+#if !ENABLE_UI
 LEDWidget sStatusLED;
+#endif
 
 bool sIsWiFiStationProvisioned = false;
 bool sIsWiFiStationEnabled     = false;
@@ -171,6 +177,28 @@ CHIP_ERROR AppTask::StartAppTask()
 }
 
 
+void DeviceEventCallback(const ChipDeviceEvent * event, intptr_t arg)
+{
+    switch (event->Type)
+    {
+        case DeviceEventType::kInternetConnectivityChange:
+            // Restart the server whenever an ip address is renewed
+            if (event->InternetConnectivityChange.IPv4 == kConnectivity_Established ||
+                event->InternetConnectivityChange.IPv6 == kConnectivity_Established)
+            {
+                chip::app::DnssdServer::Instance().StartServer();
+            }
+            break;
+
+        case DeviceEventType::kCommissioningComplete:
+#if ENABLE_UI
+            /* Draw our inital post commissioning screen here */
+            GetAppTask().DisplayTriggerUpdate();
+#endif
+            break;
+    }
+}
+
 void AppTask::airpurifierMgr_Init()
 {
 
@@ -188,8 +216,17 @@ void AppTask::airpurifierMgr_Init()
         appError(APP_ERROR_CREATE_TIMER_FAILED);
     }
 
+#if ENABLE_UI
+    /*
+     * During initialization the air purifier functionality will set a bunch of default values.
+     * We want to suppress display updates during this process.
+     */
+
+    DisplayInhibitUpdate(true);
+#else
     // Initialize LEDs
     sStatusLED.Init(SYSTEM_STATE_LED);
+#endif
 
     ConfigurationMgr().LogDeviceConfig();
     // Users and credentials should be checked once from flash on boot
@@ -203,7 +240,31 @@ void AppTask::airpurifierMgr_Init()
     // init air purifier endpoints
     SetParentEndpointForEndpoint(AIR_QUALITY_SENSOR_ENDPOINT, AIR_PURIFIER_ENDPOINT);
     SetParentEndpointForEndpoint(TEMPERATURE_SENSOR_ENDPOINT, AIR_PURIFIER_ENDPOINT);
-    SetParentEndpointForEndpoint(RELATIVE_HUMIDITY_SENSOR_ENDPOINT, AIR_PURIFIER_ENDPOINT);   
+    SetParentEndpointForEndpoint(RELATIVE_HUMIDITY_SENSOR_ENDPOINT, AIR_PURIFIER_ENDPOINT);
+
+#if ENABLE_UI
+    DisplayInhibitUpdate(false);
+    if (ConnectivityMgr().IsWiFiStationProvisioned())
+    {
+        DisplayTriggerUpdate();
+    }
+    else
+    {
+        // Create buffer for QR code that can fit max size and null terminator.
+        char qrCodeBuffer[chip::QRCodeBasicSetupPayloadGenerator::kMaxQRCodeBase38RepresentationLength + 1];
+        chip::MutableCharSpan QRCode(qrCodeBuffer);
+
+        CHIP_ERROR err = GetQRCode(QRCode, chip::RendezvousInformationFlag(chip::RendezvousInformationFlag::kBLE));
+        if (err == CHIP_NO_ERROR)
+        {
+            display_qrcode(qrCodeBuffer);
+        }
+        else
+        {
+            INF_LOG("Error generating QRCode");
+        }
+    }
+#endif
 }
 
 static void InitServer(intptr_t context)
@@ -257,22 +318,11 @@ void AppTask::Init()
     }
 #endif
 #endif
-    // Register the callback to init the MDNS server when connectivity is available
-    PlatformMgr().AddEventHandler(
-        [](const ChipDeviceEvent * event, intptr_t arg) {
-            // Restart the server whenever an ip address is renewed
-            if (event->Type == DeviceEventType::kInternetConnectivityChange)
-            {
-                if (event->InternetConnectivityChange.IPv4 == kConnectivity_Established ||
-                    event->InternetConnectivityChange.IPv6 == kConnectivity_Established)
-                {
-                    chip::app::DnssdServer::Instance().StartServer();
-                }
-            }
-        },
-        0);
 
-    chip::DeviceLayer::PlatformMgr().ScheduleWork(InitServer, reinterpret_cast<intptr_t>(nullptr)); 
+    // Register our device event callback handler
+    PlatformMgr().AddEventHandler(DeviceEventCallback, reinterpret_cast<intptr_t>(nullptr));
+
+    chip::DeviceLayer::PlatformMgr().ScheduleWork(InitServer, reinterpret_cast<intptr_t>(nullptr));
 }
 
 void AppTask::AppTaskMain(cy_thread_arg_t arg)
@@ -301,6 +351,7 @@ void AppTask::AppTaskMain(cy_thread_arg_t arg)
             PlatformMgr().UnlockChipStack();
         }
 
+#if !ENABLE_UI
         // Update the status LED if factory reset has not been initiated.
         //
         // If system has "full connectivity", keep the LED On constantly.
@@ -329,6 +380,7 @@ void AppTask::AppTaskMain(cy_thread_arg_t arg)
             }
         }
         sStatusLED.Animate();
+#endif
     }
 }
 
@@ -366,7 +418,7 @@ void AppTask::FunctionTimerEventHandler(AppEvent * event)
     {
         return;
     }
-    
+
     if (sAppTask.mFunctionTimerActive && sAppTask.mFunction == Function::kFactoryReset)
     {
         // Actually trigger Factory Reset
@@ -393,10 +445,12 @@ void AppTask::FunctionHandler(AppEvent * event)
 
             sAppTask.mFunction = Function::kFactoryReset;
 
+#if !ENABLE_UI
             // Turn off all LEDs before starting blink to make sure blink is
             // co-ordinated.
             sStatusLED.Set(false);
             sStatusLED.Blink(500);
+#endif
         }
         else if (sAppTask.mFunctionTimerActive && sAppTask.mFunction == Function::kFactoryReset)
         {
@@ -501,5 +555,45 @@ void AppTask::InitOTARequestor()
 
     INF_LOG("Current Software Version: %u", CHIP_DEVICE_CONFIG_DEVICE_SOFTWARE_VERSION);
     INF_LOG("Current Software Version String: %s", CHIP_DEVICE_CONFIG_DEVICE_SOFTWARE_VERSION_STRING);
+}
+#endif
+
+#if ENABLE_UI
+void AppTask::DisplayTriggerUpdate()
+{
+    if (mInhibitDisplay)
+    {
+        mPendingDisplayUpdate = true;
+        return;
+    }
+
+    /*
+     * Perform a display update.
+     */
+
+    mPendingDisplayUpdate = false;
+
+    chip::app::Clusters::AirPurifierManager * airPurifierManager = chip::app::Clusters::AirPurifierManager::GetInstance();
+    if (airPurifierManager != nullptr)
+    {
+        uint8_t quality, speed;
+        int16_t temperature = airPurifierManager->GetCurrentTemperature();
+        DataModel::Nullable<uint8_t> speedSetting = airPurifierManager->GetSpeedSetting();
+        if (speedSetting.IsNull())
+        {
+            speed = 0;
+        }
+        else
+        {
+            speed = speedSetting.Value();
+        }
+        quality = airPurifierManager->GetAirQuality();
+        draw_air_purifier_screen(temperature, quality, speed);
+    }
+}
+
+void AppTask::DisplayInhibitUpdate(bool inhibit)
+{
+    mInhibitDisplay = inhibit;
 }
 #endif

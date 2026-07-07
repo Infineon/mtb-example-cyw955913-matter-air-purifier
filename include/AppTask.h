@@ -50,6 +50,11 @@ public:
     void InitOTARequestor();
     void airpurifierMgr_Init();
 
+#if ENABLE_UI
+    void DisplayTriggerUpdate();
+    void DisplayInhibitUpdate(bool inhibit);
+#endif
+
 private:
     friend AppTask & GetAppTask(void);
 
@@ -78,6 +83,11 @@ private:
     Function mFunction              = Function::kNoneSelected;
     bool mFunctionTimerActive       = false;
     bool mSyncClusterToButtonAction = false;
+
+#if ENABLE_UI
+    bool mInhibitDisplay;
+    bool mPendingDisplayUpdate;
+#endif
 
     static AppTask sAppTask;
 };

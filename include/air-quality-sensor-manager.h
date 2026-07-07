@@ -69,6 +69,8 @@ public:
 
     void Init();
 
+    uint8_t GetAirQuality(void);
+
 private:
     EndpointId mEndpointId;
     AirQuality::Instance airQualityInstance;

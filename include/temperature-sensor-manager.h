@@ -49,6 +49,16 @@ public:
         ChipLogDetail(NotSpecified, "The new TemperatureMeasurement value: %d", newValue);
     }
 
+    void GetCurrentTemperature(int16_t *temperature)
+    {
+        DataModel::Nullable<int16_t>current_temperature;
+        *temperature = 0;
+        Protocols::InteractionModel::Status status = TemperatureMeasurement::Attributes::MeasuredValue::Get(mEndpointId, current_temperature);
+        VerifyOrReturn(Protocols::InteractionModel::Status::Success == status,
+                       ChipLogError(NotSpecified, "Failed to get TemperatureMeasurement MeasuredValue attribute"));
+        *temperature = current_temperature.Value();
+    }
+
 private:
     EndpointId mEndpointId;
 };

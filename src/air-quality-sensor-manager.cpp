@@ -156,3 +156,8 @@ void AirQualitySensorManager::Init()
     formaldehydeConcentrationMeasurementInstance.SetUncertainty(0.0f);
     formaldehydeConcentrationMeasurementInstance.SetLevelValue(LevelValueEnum::kLow);
 }
+
+uint8_t AirQualitySensorManager::GetAirQuality(void)
+{
+    return static_cast<uint8_t>(airQualityInstance.GetAirQuality());
+}

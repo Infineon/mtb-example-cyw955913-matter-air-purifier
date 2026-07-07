@@ -17,6 +17,7 @@
  */
 
 #include <air-purifier-manager.h>
+#include <AppTask.h>
 
 using namespace chip;
 using namespace chip::app;
@@ -81,6 +82,17 @@ void AirPurifierManager::PostAttributeChangeCallback(EndpointId endpoint, Cluste
     default:
         break;
     }
+
+#if ENABLE_UI
+    /*
+     * Don't update the display if the Commissioning cluster is being updated, since that cluster is updated during commissioning
+     * and we don't want to trigger a display update during that process.
+     */
+    if (clusterId != GeneralCommissioning::Id)
+    {
+        GetAppTask().DisplayTriggerUpdate();
+    }
+#endif
 }
 
 Status AirPurifierManager::HandleStep(FanControl::StepDirectionEnum aDirection, bool aWrap, bool aLowestOff)
@@ -452,4 +464,16 @@ void AirPurifierManager::HeatingCallback()
         // TODO: what causes this to happen? Seems like the other ones also need updating.
         SetSpeedSetting(newSpeedSetting);
     }
+}
+
+int16_t AirPurifierManager::GetCurrentTemperature()
+{
+    int16_t temperature;
+    mTemperatureSensorManager.GetCurrentTemperature(&temperature);
+    return temperature;
+}
+
+uint8_t AirPurifierManager::GetAirQuality()
+{
+    return mAirQualitySensorManager.GetAirQuality();
 }

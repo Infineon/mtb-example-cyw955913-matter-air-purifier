@@ -96,6 +96,15 @@ public:
      */
     void HeatingCallback();
 
+    /**
+     * @brief Get the current temperature from the temperature sensor
+     * @return int16_t    The current temperature in Matter format (Celsius with a resolution of 0.01)
+     */
+    int16_t GetCurrentTemperature();
+
+    DataModel::Nullable<uint8_t> GetSpeedSetting();
+    uint8_t GetAirQuality(void);
+
 private:
     inline static AirPurifierManager * mInstance;
 
@@ -162,7 +171,6 @@ private:
     void FanModeWriteCallback(FanControl::FanModeEnum aNewFanMode);
 
     void SetSpeedSetting(DataModel::Nullable<uint8_t> aNewSpeedSetting);
-    DataModel::Nullable<uint8_t> GetSpeedSetting();
     DataModel::Nullable<Percent> GetPercentSetting();
     uint8_t GetSpeedMax();
 
